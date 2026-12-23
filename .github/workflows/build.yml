@@ -1,0 +1,99 @@
+name: Build Project
+
+on:
+  push:
+    branches: [ main, master ]
+  workflow_dispatch:
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Detect project type
+        id: detect
+        run: |
+          if [ -f pubspec.yaml ]; then echo "flutter=yes" >> $GITHUB_OUTPUT; else echo "flutter=no" >> $GITHUB_OUTPUT; fi
+          if [ -f package.json ]; then echo "node=yes" >> $GITHUB_OUTPUT; else echo "node=no" >> $GITHUB_OUTPUT; fi
+          if [ -f index.html ]; then echo "html=yes" >> $GITHUB_OUTPUT; else echo "html=no" >> $GITHUB_OUTPUT; fi
+          if [ -f build.gradle ] || [ -f build.gradle.kts ]; then echo "gradle=yes" >> $GITHUB_OUTPUT; else echo "gradle=no" >> $GITHUB_OUTPUT; fi
+
+      - name: Setup Java
+        if: steps.detect.outputs.flutter == 'yes' || steps.detect.outputs.gradle == 'yes'
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+
+      - name: Setup Flutter
+        if: steps.detect.outputs.flutter == 'yes'
+        uses: subosito/flutter-action@v2
+        with:
+          channel: stable
+          cache: true
+
+      - name: Build Flutter APK
+        if: steps.detect.outputs.flutter == 'yes'
+        run: |
+          flutter pub get
+          flutter build apk --release
+
+      - name: Setup Node
+        if: steps.detect.outputs.node == 'yes'
+        uses: actions/setup-node@v4
+        with:
+          node-version: '20'
+
+      - name: Build Node project
+        if: steps.detect.outputs.node == 'yes'
+        run: |
+          npm install
+          npm run build --if-present
+
+      - name: Build Android Gradle
+        if: steps.detect.outputs.gradle == 'yes'
+        run: |
+          chmod +x gradlew
+          ./gradlew assembleRelease
+
+      - name: Package HTML website
+        if: steps.detect.outputs.html == 'yes'
+        run: |
+          zip -r website.zip . -x ".git/*"
+
+      - name: Upload Flutter APK
+        if: steps.detect.outputs.flutter == 'yes'
+        uses: actions/upload-artifact@v4
+        with:
+          name: flutter-apk
+          path: build/app/outputs/flutter-apk/app-release.apk
+
+      - name: Upload Node build
+        if: steps.detect.outputs.node == 'yes'
+        uses: actions/upload-artifact@v4
+        with:
+          name: node-build
+          path: |
+            dist
+            build
+          if-no-files-found: warn
+
+      - name: Upload Android APK
+        if: steps.detect.outputs.gradle == 'yes'
+        uses: actions/upload-artifact@v4
+        with:
+          name: android-apk
+          path: |
+            app/build/outputs/apk/release/*.apk
+            build/outputs/apk/release/*.apk
+          if-no-files-found: warn
+
+      - name: Upload Website
+        if: steps.detect.outputs.html == 'yes'
+        uses: actions/upload-artifact@v4
+        with:
+          name: website
+          path: website.zip
